@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Rex Run - Final Form</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #f7f7f7;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            transition: background-color 1s;
+        }
+        #game-wrapper {
+            position: relative;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+        }
+        canvas {
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 15px;
+            right: 25px;
+            font-size: 20px;
+            font-weight: bold;
+            pointer-events: none;
+            letter-spacing: 2px;
+        }
+        /* Syncing the body background to the game state via JS */
+        .night-mode-body { background-color: #202124 !important; }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    <div id="ui">HI 00000  00000</div>
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const ui = document.getElementById('ui');
+
+canvas.width = 800;
+canvas.height = 300;
+
+// --- SETTINGS ---
+const GROUND_Y = 250;
+const GRAVITY = 0.6;
+const JUMP_FORCE = -12;
+
+let gameSpeed = 6;
+let score = 0;
+let highScore = 0;
+let isGameOver = false;
+let frameCount = 0;
+
+// --- THEME COLORS ---
+let colors = {
+    bg: '#ffffff',
+    main: '#535353',
+    cloud: '#e0e0e0'
+};
+
+class Dino {
+    constructor() {
+        this.x = 50;
+        this.y = GROUND_Y;
+        this.width = 44;
+        this.height = 50;
+        this.dy = 0;
+        this.isJumping = false;
+    }
+
+    draw() {
+        ctx.fillStyle = colors.main;
+        const x = this.x;
+        const y = this.y - this.height;
+
+        // --- DINO SHAPE (Silhouette) ---
+        // Torso
+        ctx.fillRect(x + 5, y + 15, 25, 20);
+        // Tail
+        ctx.fillRect(x, y + 15, 5, 15);
+        ctx.fillRect(x + 2, y + 30, 5, 5);
+        // Neck
+        ctx.fillRect(x + 20, y + 5, 10, 15);
+        // Head / Snout
+        ctx.fillRect(x + 20, y, 24, 12);
+        ctx.fillRect(x + 40, y + 12, 4, 3); // Lower jaw
+        // Eye (Inverse color)
+        ctx.fillStyle = colors.bg;
+        ctx.fillRect(x + 25, y + 2, 4, 4);
+        // Arms
+        ctx.fillStyle = colors.main;
+        ctx.fillRect(x + 30, y + 20, 8, 4);
+        // Legs
+        ctx.fillRect(x + 10, y + 35, 6, 12);
+        ctx.fillRect(x + 22, y + 35, 6, 12);
+    }
+
+    update() {
+        if (this.isJumping) {
+            this.dy += GRAVITY;
+            this.y += this.dy;
+        }
+
+        if (this.y >= GROUND_Y) {
+            this.y = GROUND_Y;
+            this.dy = 0;
+            this.isJumping = false;
+        }
+        this.draw();
+    }
+
+    jump() {
+        if (!this.isJumping) {
+            this.dy = JUMP_FORCE;
+            this.isJumping = true;
+        }
+    }
+}
+
+class Obstacle {
+    constructor() {
+        this.width = 25;
+        this.height = 40 + Math.random() * 20;
+        this.x = canvas.width;
+        this.y = GROUND_Y;
+    }
+
+    draw() {
+        ctx.fillStyle = colors.main;
+        // Cactus Shape
+        ctx.fillRect(this.x, this.y - this.height, this.width, this.height);
+        ctx.fillRect(this.x - 8, this.y - this.height + 15, 8, 20); // Left arm
+        ctx.fillRect(this.x + this.width, this.y - this.height + 10, 8, 25); // Right arm
+    }
+
+    update() {
+        this.x -= gameSpeed;
+        this.draw();
+    }
+}
+
+class Cloud {
+    constructor() {
+        this.x = canvas.width + 100;
+        this.y = 50 + Math.random() * 80;
+        this.speed = 1;
+        this.w = 50 + Math.random() * 30;
+    }
+    update() {
+        this.x -= this.speed;
+        ctx.fillStyle = colors.cloud;
+        ctx.fillRect(this.x, this.y, this.w, 12);
+    }
+}
+
+let rex = new Dino();
+let obstacles = [];
+let clouds = [];
+
+function toggleNightMode() {
+    if (Math.floor(score / 500) % 2 === 1) {
+        colors.bg = '#202124';
+        colors.main = '#d1d1d1';
+        colors.cloud = '#3c4043';
+        document.body.classList.add('night-mode-body');
+        ui.style.color = '#d1d1d1';
+    } else {
+        colors.bg = '#ffffff';
+        colors.main = '#535353';
+        colors.cloud = '#e0e0e0';
+        document.body.classList.remove('night-mode-body');
+        ui.style.color = '#535353';
+    }
+}
+
+function checkCollision(d, o) {
+    // Simple AABB collision
+    return (
+        d.x < o.x + o.width &&
+        d.x + d.width > o.x &&
+        d.y - d.height < o.y &&
+        d.y > o.y - o.height
+    );
+}
+
+function loop() {
+    if (isGameOver) return;
+
+    // 1. Draw Background (Covers entire canvas)
+    ctx.fillStyle = colors.bg;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    frameCount++;
+    score++;
+    gameSpeed += 0.001;
+    toggleNightMode();
+
+    // 2. Draw Ground
+    ctx.strokeStyle = colors.main;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(canvas.width, GROUND_Y);
+    ctx.stroke();
+
+    // 3. Spawning
+    if (frameCount % 80 === 0 && Math.random() > 0.4) {
+        obstacles.push(new Obstacle());
+    }
+    if (frameCount % 120 === 0) {
+        clouds.push(new Cloud());
+    }
+
+    // 4. Updates
+    clouds.forEach((c, i) => {
+        c.update();
+        if (c.x + c.w < 0) clouds.splice(i, 1);
+    });
+
+    rex.update();
+
+    obstacles.forEach((o, i) => {
+        o.update();
+        if (checkCollision(rex, o)) {
+            isGameOver = true;
+            gameOverDraw();
+        }
+        if (o.x + o.width < 0) obstacles.splice(i, 1);
+    });
+
+    // 5. UI
+    let s = score.toString().padStart(5, '0');
+    let h = highScore.toString().padStart(5, '0');
+    ui.innerText = `HI ${h}  ${s}`;
+
+    requestAnimationFrame(loop);
+}
+
+function gameOverDraw() {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 30px Courier New';
+    ctx.fillText('G A M E  O V E R', canvas.width / 2, canvas.height / 2);
+    ctx.font = '16px Courier New';
+    ctx.fillText('PRESS SPACE TO RUN AGAIN', canvas.width / 2, canvas.height / 2 + 50);
+    if (score > highScore) highScore = score;
+}
+
+function reset() {
+    score = 0;
+    gameSpeed = 6;
+    isGameOver = false;
+    frameCount = 0;
+    obstacles = [];
+    clouds = [];
+    rex = new Dino();
+    loop();
+}
+
+window.addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') {
+        if (isGameOver) reset();
+        else rex.jump();
+    }
+});
+
+loop();
+</script>
+</body>
+</html>
